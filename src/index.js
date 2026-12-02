@@ -1,8 +1,9 @@
-require("dotenv").config();
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+
+require("dotenv").config();
 
 let ffmpegPath;
 try { ffmpegPath = require("ffmpeg-static"); } catch (error) { console.error("ffmpeg-static no disponible:", error.message); }
@@ -19,12 +20,20 @@ const {
 const { EdgeTTS } = require("node-edge-tts");
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildVoiceStates
+  ]
 });
 const prefix = process.env.BOT_PREFIX || "!";
-const COLORS = { success: 0x7d8590, error: 0xed4245, info: 0x5865f2 };
+const COLORS = { success: 0x57f287, error: 0xed4245, info: 0x5865f2 };
 const ITEMS_PER_PAGE = 15;
 const readers = new Map();
+const afkUsers = new Map();
+const autoroleSettings = new Map();
 
 function makeEmbed(title, description, color = COLORS.success) {
   return new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp();
@@ -33,15 +42,17 @@ function makeEmbed(title, description, color = COLORS.success) {
 async function lockChannel(channel, locked) {
   if (!channel || channel.type !== ChannelType.GuildText) throw new Error("El comando solo funciona en canales de texto.");
   await channel.permissionOverwrites.edit(channel.guild.roles.everyone, {
-    SendMessages: locked ? false : null, AddReactions: locked ? false : null,
-    CreatePublicThreads: locked ? false : null, CreatePrivateThreads: locked ? false : null
+    SendMessages: locked ? false : null,
+    AddReactions: locked ? false : null,
+    CreatePublicThreads: locked ? false : null,
+    CreatePrivateThreads: locked ? false : null
   });
 }
 
 async function purgeChannel(channel, amount) {
   if (!channel || channel.type !== ChannelType.GuildText) throw new Error("El comando solo funciona en canales de texto.");
   if (!Number.isInteger(amount) || amount < 1 || amount > 200) throw new Error("La cantidad debe estar entre 1 y 200.");
-  const messages = [...(await channel.messages.fetch({ limit: amount })).values()];
+  const messages = [...(await channel.messages.fetch({ limit: amount })).values()].filter((message) => (Date.now() - message.createdTimestamp) < 14 * 24 * 60 * 60 * 1000);
   let deleted = 0;
   for (let i = 0; i < messages.length; i += 100) deleted += (await channel.bulkDelete(messages.slice(i, i + 100), true)).size;
   return deleted;
@@ -59,8 +70,12 @@ async function stopReader(guildId) {
 
 function startConnection(guild, channel, oldQueue = Promise.resolve()) {
   const connection = joinVoiceChannel({
-    channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator,
-    selfDeaf: true, selfMute: false, group: `reader-${guild.id}`
+    channelId: channel.id,
+    guildId: guild.id,
+    adapterCreator: guild.voiceAdapterCreator,
+    selfDeaf: true,
+    selfMute: false,
+    group: `reader-${guild.id}`
   });
   const player = createAudioPlayer();
   connection.subscribe(player);
@@ -68,10 +83,8 @@ function startConnection(guild, channel, oldQueue = Promise.resolve()) {
   readers.set(guild.id, session);
 
   connection.on("error", (error) => console.error(`[lector ${guild.id}] connection error`, error));
-  connection.on("stateChange", (oldState, newState) => console.log(`[lector ${guild.id}] ${oldState.status} -> ${newState.status}`));
   player.on("error", (error) => console.error(`[lector ${guild.id}] player error`, error));
 
-  // Keep the connection alive and rebuild it if the voice gateway destroys it.
   session.retryTimer = setInterval(() => {
     if (readers.get(guild.id) !== session || session.rebuilding) return;
     if (connection.state.status === VoiceConnectionStatus.Disconnected) {
@@ -103,7 +116,6 @@ async function connectReader(interaction) {
   try {
     await entersState(session.connection, VoiceConnectionStatus.Ready, 30_000);
   } catch (error) {
-    console.error(`[lector ${guild.id}] voice handshake failed`, error);
     await stopReader(guild.id);
     throw new Error("Discord no completó la conexión. Comprueba los permisos y que el hosting permita UDP saliente para Discord Voice.");
   }
@@ -126,7 +138,6 @@ function speakMessage(message, session) {
     if (readers.get(message.guild.id) !== session) return;
     const audioFile = path.join(os.tmpdir(), `tts-${crypto.randomUUID()}.mp3`);
     try {
-      // A neural voice may be selected freely; Edge TTS returns MP3 which FFmpeg decodes for Discord.
       const tts = new EdgeTTS({ voice: "es-MX-JorgeNeural", lang: "es-MX", outputFormat: "audio-24khz-48kbitrate-mono-mp3" });
       await tts.ttsPromise(`${message.member?.displayName || message.author.username}: ${text}`, audioFile);
       if (readers.get(message.guild.id) !== session) return;
@@ -134,7 +145,6 @@ function speakMessage(message, session) {
       session.player.play(createAudioResource(audioFile, { inputType: StreamType.Arbitrary }));
       await entersState(session.player, AudioPlayerStatus.Playing, 15_000);
       await entersState(session.player, AudioPlayerStatus.Idle, 120_000);
-      console.log(`[lector ${message.guild.id}] leído: ${message.id}`);
     } catch (error) {
       console.error(`[lector ${message.guild.id}] no se pudo sintetizar/reproducir`, error);
     } finally {
@@ -144,15 +154,30 @@ function speakMessage(message, session) {
   }).catch((error) => console.error("Error en cola TTS:", error));
 }
 
+function elapsedText(timestamp) {
+  let seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (seconds < 60) return `${seconds} segundo${seconds === 1 ? "" : "s"}`;
+  let minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} minuto${minutes === 1 ? "" : "s"}`;
+  let hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hora${hours === 1 ? "" : "s"}`;
+  let days = Math.floor(hours / 24);
+  if (days < 30) return `${days} día${days === 1 ? "" : "s"}`;
+  const months = Math.floor(days / 30);
+  return `${months} mes${months === 1 ? "" : "es"}`;
+}
+
 function serverInfoEmbed(guild, owner, channelCount) {
   const verification = ["Ninguna", "Baja", "Media", "Alta", "Muy alta"][guild.verificationLevel] || "Desconocida";
   return new EmbedBuilder().setTitle(`Información de ${guild.name}`).setColor(COLORS.info).setThumbnail(guild.iconURL({ size: 256 }))
     .addFields(
       { name: "Propietario", value: `<@${owner.id}> (${owner.user.tag})`, inline: false },
-      { name: "ID", value: guild.id, inline: true }, { name: "Miembros", value: `${guild.memberCount}`, inline: true },
+      { name: "ID", value: guild.id, inline: true },
+      { name: "Miembros", value: `${guild.memberCount}`, inline: true },
       { name: "Boosts", value: `${guild.premiumSubscriptionCount ?? 0} (nivel ${guild.premiumTier})`, inline: true },
       { name: "Roles", value: `${guild.roles.cache.filter((r) => r.id !== guild.id).size}`, inline: true },
-      { name: "Canales", value: `${channelCount}`, inline: true }, { name: "Verificación", value: verification, inline: true },
+      { name: "Canales", value: `${channelCount}`, inline: true },
+      { name: "Verificación", value: verification, inline: true },
       { name: "Seguridad 2FA", value: guild.mfaLevel ? "Requerida para moderadores" : "No requerida para moderadores", inline: true },
       { name: "Creado", value: `<t:${Math.floor(guild.createdTimestamp / 1000)}:F>`, inline: false }
     ).setTimestamp();
@@ -162,18 +187,69 @@ function sectionMenu() {
   return [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId("serverinfo:select").setPlaceholder("Selecciona una sección")
     .addOptions({ label: "Servidor", value: "server" }, { label: "Roles", value: "roles" }, { label: "Emojis", value: "emojis" }))];
 }
+
 function listingEmbed(guild, type, items, page) {
   const offset = page * ITEMS_PER_PAGE;
   const visible = items.slice(offset, offset + ITEMS_PER_PAGE);
-  const lines = type === "roles" ? visible.map((r, i) => `**${offset + i + 1}.** ${r} — posición ${r.position}`) : visible.map((e, i) => `**${offset + i + 1}.** ${e} — :${e.name}:${e.animated ? " (animado)" : ""}`);
-  return new EmbedBuilder().setColor(COLORS.info).setTitle(`${type === "roles" ? "Roles" : "Emojis"} de ${guild.name}`).setDescription(lines.join("\n") || `No hay ${type}.`).setFooter({ text: `${items.length} ${type} • Página ${page + 1}/${Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE))}` });
+  const lines = type === "roles"
+    ? visible.map((r, i) => `**${offset + i + 1}.** ${r} — posición ${r.position}`)
+    : visible.map((e, i) => `**${offset + i + 1}.** ${e} — :${e.name}:`);
+  return new EmbedBuilder().setColor(COLORS.info).setTitle(`${type === "roles" ? "Roles" : "Emojis"} de ${guild.name}`)
+    .setDescription(lines.join("\n") || `No hay ${type}.`).setFooter({ text: `Página ${page + 1} de ${Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE))}` });
 }
+
 function pageButtons(type, page, total) {
   const pages = Math.max(1, Math.ceil(total / ITEMS_PER_PAGE));
   return [new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`serverinfo:${type}:prev`).setLabel("‹").setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
     new ButtonBuilder().setCustomId(`serverinfo:${type}:next`).setLabel("›").setStyle(ButtonStyle.Secondary).setDisabled(page >= pages - 1)
   )];
+}
+
+function autoroleComponents(guildId, roleId = null, target = null, enabled = false) {
+  const roles = [...client.guilds.cache.get(guildId)?.roles.cache.values() ?? []]
+    .filter((role) => role.id !== guildId && !role.managed)
+    .sort((a, b) => b.position - a.position).slice(0, 25);
+
+  const roleMenu = new StringSelectMenuBuilder()
+    .setCustomId("autorole:role")
+    .setPlaceholder(roleId ? `<@&${roleId}>` : "Selecciona el rol")
+    .addOptions(roles.map((role) => ({ label: role.name.slice(0, 100), value: role.id, default: role.id === roleId })));
+
+  const targetMenu = new StringSelectMenuBuilder()
+    .setCustomId("autorole:target")
+    .setPlaceholder(target ? ({ new_members: "Miembros nuevos", new_bots: "Bots nuevos", all: "Todos los miembros" })[target] : "Selecciona a quién afecta")
+    .addOptions([
+      { label: "Miembros nuevos", value: "new_members", default: target === "new_members" },
+      { label: "Bots nuevos", value: "new_bots", default: target === "new_bots" },
+      { label: "Todos los miembros", value: "all", default: target === "all" }
+    ]);
+
+  const toggle = new ButtonBuilder()
+    .setCustomId("autorole:toggle")
+    .setLabel(enabled ? "🛑 Apagar" : "✅ Encender")
+    .setStyle(enabled ? ButtonStyle.Danger : ButtonStyle.Success)
+    .setDisabled(!roleId || !target);
+
+  return [
+    new ActionRowBuilder().addComponents(roleMenu),
+    new ActionRowBuilder().addComponents(targetMenu),
+    new ActionRowBuilder().addComponents(toggle)
+  ];
+}
+
+async function autoroleReply(interaction) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) {
+    return interaction.reply({ embeds: [makeEmbed("Permiso denegado", "Necesitas Gestionar roles.", COLORS.error)], ephemeral: true });
+  }
+  const settings = autoroleSettings.get(interaction.guildId) || { enabled: false, roleId: null, target: null };
+  return interaction.reply({ embeds: [makeEmbed("Configuración de Autorole", "Selecciona un rol y a quién debe aplicarse.")], components: autoroleComponents(interaction.guildId, settings.roleId, settings.target, settings.enabled), ephemeral: true });
+}
+
+async function applyAutorole(member, roleId) {
+  const role = member.guild.roles.cache.get(roleId);
+  if (!role || role.managed || !member.guild.members.me.permissions.has(PermissionFlagsBits.ManageRoles) || role.position >= member.guild.members.me.roles.highest.position) return;
+  if (!member.roles.cache.has(roleId)) await member.roles.add(role, "Autorole automático").catch((error) => console.error("Autorole error:", error));
 }
 
 async function cookieGame(interaction) {
@@ -193,17 +269,19 @@ async function cookieGame(interaction) {
     embed.setDescription(`<@${click.user.id}> clicked the cookie first! 🍪`);
     await click.update({ embeds: [embed], components: [new ActionRowBuilder().addComponents(ButtonBuilder.from(cookie).setDisabled(true))] });
   });
-  collector.on("end", async (collected) => {
-    if (collected.size) return;
-    embed.setDescription("Nobody clicked the cookie in time. 🍪");
-    await gameMessage.edit({ embeds: [embed], components: [new ActionRowBuilder().addComponents(ButtonBuilder.from(cookie).setDisabled(true))] }).catch(() => {});
-  });
 }
 
-client.once("ready", () => console.log(`${client.user.tag} conectado; MessageContent intent debe estar habilitado en Developer Portal.`));
+client.once("ready", () => console.log(`${client.user.tag} conectado; intenta habilitar los permisos de Miembros privilegiados si Discord no entrega miembros de guild.`));
+
+client.on("guildMemberAdd", async (member) => {
+  const settings = autoroleSettings.get(member.guild.id);
+  if (!settings?.enabled || !settings.roleId) return;
+  if (settings.target === "new_members" && member.user.bot) return;
+  if (settings.target === "new_bots" && !member.user.bot) return;
+  await applyAutorole(member, settings.roleId);
+});
 
 client.on("interactionCreate", async (interaction) => {
-  if (interaction.isButton() && interaction.customId.startsWith("serverinfo:")) return interaction.reply({ content: "Usa el selector de /serverinfo.", ephemeral: true });
   if (interaction.isStringSelectMenu() && interaction.customId === "serverinfo:select") {
     try {
       await interaction.deferReply({ ephemeral: true });
@@ -214,34 +292,77 @@ client.on("interactionCreate", async (interaction) => {
         return interaction.editReply({ embeds: [serverInfoEmbed(guild, owner, channels.size)], components: [] });
       }
       const [roles, emojis] = await Promise.all([guild.roles.fetch(), guild.emojis.fetch()]);
-      const items = type === "roles" ? [...roles.values()].filter((r) => r.id !== guild.id).sort((a, b) => b.position - a.position) : [...emojis.values()].sort((a, b) => a.name.localeCompare(b.name));
+      const items = type === "roles"
+        ? [...roles.values()].filter((r) => r.id !== guild.id).sort((a, b) => b.position - a.position)
+        : [...emojis.values()].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
       const msg = await interaction.editReply({ embeds: [listingEmbed(guild, type, items, 0)], components: pageButtons(type, 0, items.length) });
       let page = 0;
       const collector = msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 300_000 });
       collector.on("collect", async (click) => {
         if (click.user.id !== interaction.user.id) return click.reply({ content: "Este panel privado pertenece a otra persona.", ephemeral: true });
-        page = click.customId.endsWith(":prev") ? Math.max(0, page - 1) : Math.min(Math.ceil(items.length / ITEMS_PER_PAGE) - 1, page + 1);
+        page = click.customId.endsWith(":prev") ? Math.max(0, page - 1) : page + 1;
+        page = Math.min(Math.ceil(items.length / ITEMS_PER_PAGE) - 1, page);
         await click.update({ embeds: [listingEmbed(guild, type, items, page)], components: pageButtons(type, page, items.length) });
       });
       collector.on("end", () => interaction.editReply({ components: [] }).catch(() => {}));
     } catch (error) { console.error("serverinfo error:", error); }
     return;
   }
+
+  if (interaction.isStringSelectMenu() && interaction.customId.startsWith("autorole:")) {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) return interaction.reply({ content: "Necesitas Gestionar roles.", ephemeral: true });
+    const settings = autoroleSettings.get(interaction.guildId) || { enabled: false, roleId: null, target: null };
+    if (interaction.customId === "autorole:role") settings.roleId = interaction.values[0];
+    if (interaction.customId === "autorole:target") settings.target = interaction.values[0];
+    autoroleSettings.set(interaction.guildId, settings);
+    return interaction.update({ components: autoroleComponents(interaction.guildId, settings.roleId, settings.target, settings.enabled) });
+  }
+
+  if (interaction.isButton() && interaction.customId === "autorole:toggle") {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) return interaction.reply({ content: "Necesitas Gestionar roles.", ephemeral: true });
+    const settings = autoroleSettings.get(interaction.guildId);
+    if (!settings?.roleId || !settings.target) return interaction.reply({ content: "Selecciona primero el rol y el objetivo.", ephemeral: true });
+    settings.enabled = !settings.enabled;
+    autoroleSettings.set(interaction.guildId, settings);
+
+    if (settings.enabled && settings.target === "all") {
+      await interaction.deferUpdate();
+      await interaction.guild.members.fetch();
+      let changed = 0;
+      for (const member of interaction.guild.members.cache.values()) {
+        if (!member.roles.cache.has(settings.roleId)) {
+          await applyAutorole(member, settings.roleId);
+          if (member.roles.cache.has(settings.roleId)) changed++;
+        }
+      }
+      await interaction.editReply({ embeds: [makeEmbed("Autorole encendido", `Rol: <@&${settings.roleId}>\nDestino: Todos los miembros\nMiembros actualizados: ${changed}`)], components: autoroleComponents(interaction.guildId, settings.roleId, settings.target, true) });
+    } else {
+      await interaction.update({ embeds: [makeEmbed("Autorole configurado", `Rol: <@&${settings.roleId}>\nDestino: ${({ new_members: "Miembros nuevos", new_bots: "Bots nuevos", all: "Todos los miembros" })[settings.target]}\nEstado: ${settings.enabled ? "Encendido" : "Apagado"}`)], components: autoroleComponents(interaction.guildId, settings.roleId, settings.target, settings.enabled) });
+    }
+    return;
+  }
+
   if (!interaction.isChatInputCommand()) return;
   try {
     if (interaction.commandName === "cookiegame") return cookieGame(interaction);
+    if (interaction.commandName === "autorole") return autoroleReply(interaction);
+    if (interaction.commandName === "afk") {
+      const reason = interaction.options.getString("motivo") || "Sin motivo";
+      afkUsers.set(`${interaction.guildId}:${interaction.user.id}`, { reason, since: Date.now() });
+      return interaction.reply({ embeds: [makeEmbed(`${interaction.user.username} está AFK`, `Motivo: ${reason}\nHace: 0 segundos`)], ephemeral: false });
+    }
     if (interaction.commandName === "lector") {
       await interaction.deferReply({ ephemeral: true });
       const { channel } = await connectReader(interaction);
-      return interaction.editReply({ embeds: [makeEmbed("Lector conectado", `Estoy en ${channel}. Leeré solo los mensajes escritos en el chat de este canal. Usa /detenerlector para salir.`)] });
+      return interaction.editReply({ embeds: [makeEmbed("Lector conectado", `Estoy en ${channel}. Usa /detenerlector para salir.`)] });
     }
     if (interaction.commandName === "detenerlector") {
       const stopped = await stopReader(interaction.guildId);
-      return interaction.reply({ embeds: [makeEmbed(stopped ? "Lector detenido" : "Lector inactivo", stopped ? "Salí del canal de voz." : "No había lector activo.")], ephemeral: true });
+      return interaction.reply({ embeds: [makeEmbed(stopped ? "Lector detenido" : "Lector inactivo", stopped ? "Salí del canal de voz." : "No había lector activo.")] , ephemeral: true });
     }
     if (interaction.commandName === "ban" || interaction.commandName === "kick") {
       const ban = interaction.commandName === "ban";
-      if (!interaction.memberPermissions?.has(ban ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers)) return interaction.reply({ embeds: [makeEmbed("Permiso denegado", "No tienes el permiso requerido.", COLORS.error)], ephemeral: true });
+      if (!interaction.memberPermissions?.has(ban ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers)) return interaction.reply({ embeds: [makeEmbed("Permiso denegado", "No tienes permiso.", COLORS.error)], ephemeral: true });
       const user = interaction.options.getUser("usuario", true);
       const reason = interaction.options.getString("razon") || `Acción por ${interaction.user.tag}`;
       await interaction.deferReply();
@@ -262,7 +383,10 @@ client.on("interactionCreate", async (interaction) => {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) return interaction.reply({ embeds: [makeEmbed("Permiso denegado", "Necesitas Gestionar mensajes.", COLORS.error)], ephemeral: true });
       await interaction.deferReply({ ephemeral: true });
       const count = await purgeChannel(interaction.channel, interaction.options.getInteger("amount", true));
-      return interaction.editReply({ embeds: [makeEmbed("Limpieza completada", `Se eliminaron ${count} mensajes.`)] });
+      const notice = await interaction.channel.send({ embeds: [makeEmbed("Limpieza completada", `Se eliminaron ${count} mensajes.`)] });
+      await interaction.deleteReply().catch(() => {});
+      setTimeout(() => notice.delete().catch(() => {}), 8000);
+      return;
     }
     if (interaction.commandName === "serverinfo") {
       await interaction.deferReply();
@@ -278,24 +402,38 @@ client.on("interactionCreate", async (interaction) => {
 });
 
 client.on("messageCreate", async (message) => {
-  if (!message.guild) return;
-  const reader = readers.get(message.guild.id);
-  // Voice-channel chat messages use the voice channel's own channel ID. Never read elsewhere.
-  if (reader && message.channelId === reader.channelId) {
-    if (message.author.bot) return;
-    console.log(`[lector ${message.guild.id}] recibido mensaje ${message.id}, contenido=${Boolean(message.content)}`);
-    if (!message.content && !message.attachments.size) {
-      console.warn("Mensaje sin contenido legible: habilita Message Content Intent en Discord Developer Portal.");
-    } else if (message.content) speakMessage(message, reader);
+  if (!message.guild || message.author.bot) return;
+
+  for (const mentioned of message.mentions.users.values()) {
+    const afk = afkUsers.get(`${message.guild.id}:${mentioned.id}`);
+    if (afk) {
+      await message.reply({ embeds: [makeEmbed(`${mentioned.username} está AFK`, `Motivo: ${afk.reason}\nHace: ${elapsedText(afk.since)}`)] }).catch(() => {});
+    }
   }
-  if (message.author.bot) return;
+
+  const reader = readers.get(message.guild.id);
+  if (reader && message.channelId === reader.channelId) {
+    console.log(`[lector ${message.guild.id}] recibido mensaje ${message.id}, contenido=${Boolean(message.content)}`);
+    if (message.content) speakMessage(message, reader);
+  }
+
   const [raw, ...args] = message.content.trim().split(/\s+/);
   if (!raw?.toLowerCase().startsWith(prefix)) return;
   const command = raw.slice(prefix.length).toLowerCase();
+
   try {
+    if (command === "server" || command === "serverinfo") {
+      const [owner, channels] = await Promise.all([message.guild.fetchOwner(), message.guild.channels.fetch()]);
+      return message.reply({ embeds: [serverInfoEmbed(message.guild, owner, channels.size)], components: sectionMenu() });
+    }
+    if (command === "afk") {
+      const reason = args.join(" ").trim() || "Sin motivo";
+      afkUsers.set(`${message.guild.id}:${message.author.id}`, { reason, since: Date.now() });
+      return message.reply({ embeds: [makeEmbed(`${message.author.username} está AFK`, `Motivo: ${reason}\nHace: 0 segundos`)] });
+    }
     if (command === "ban" || command === "kick") {
       const ban = command === "ban";
-      if (!message.member.permissions.has(ban ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers)) return message.reply({ embeds: [makeEmbed("Permiso denegado", "No tienes el permiso requerido.", COLORS.error)] });
+      if (!message.member.permissions.has(ban ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers)) return message.reply({ embeds: [makeEmbed("Permiso denegado", "No tienes permiso.", COLORS.error)] });
       if (!message.reference?.messageId) return message.reply({ embeds: [makeEmbed("Responde a un mensaje", `Responde al usuario con ${prefix}${command}.`, COLORS.error)] });
       const target = (await message.fetchReference()).author;
       const member = await message.guild.members.fetch(target.id).catch(() => null);
@@ -315,7 +453,9 @@ client.on("messageCreate", async (message) => {
       const count = Number(args[0]);
       if (!/^\d+$/.test(args[0] || "") || count < 1 || count > 200) return message.reply({ embeds: [makeEmbed("Cantidad requerida", `Usa ${prefix}purge <cantidad> (1-200).`, COLORS.error)] });
       const deleted = await purgeChannel(message.channel, count);
-      return message.channel.send({ embeds: [makeEmbed("Limpieza completada", `Se eliminaron ${deleted} mensajes.`)] });
+      const notice = await message.channel.send({ embeds: [makeEmbed("Limpieza completada", `Se eliminaron ${deleted} mensajes.`)] });
+      setTimeout(() => notice.delete().catch(() => {}), 8000);
+      return;
     }
   } catch (error) {
     console.error("Prefix command error:", error);
