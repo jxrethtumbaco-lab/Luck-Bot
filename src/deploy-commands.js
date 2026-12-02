@@ -4,6 +4,7 @@ require("dotenv").config();
 const targetOption = { name: "usuario", description: "Usuario al que se aplicará la acción", type: ApplicationCommandOptionType.User, required: true };
 const reasonOption = { name: "razon", description: "Motivo de la acción", type: ApplicationCommandOptionType.String, required: false, max_length: 500 };
 const textChannelOption = { name: "channel", description: "Canal de texto que quieres afectar", type: ApplicationCommandOptionType.Channel, required: false, channel_types: [ChannelType.GuildText] };
+
 const ticketCommand = {
   name: "ticket", description: "Configura tickets y publica un panel de soporte",
   options: [
@@ -17,6 +18,7 @@ const ticketCommand = {
     ] }
   ]
 };
+
 const commands = [
   { name: "ban", description: "Banea a un usuario del servidor", default_member_permissions: "4", options: [targetOption, reasonOption] },
   { name: "kick", description: "Expulsa a un usuario del servidor", default_member_permissions: "2", options: [targetOption, reasonOption] },
@@ -24,10 +26,12 @@ const commands = [
   { name: "unlock", description: "Desbloquea un canal", default_member_permissions: "16", options: [textChannelOption] },
   { name: "purge", description: "Elimina mensajes del canal actual", default_member_permissions: "8192", options: [{ name: "amount", description: "Cantidad de mensajes (1-200)", type: ApplicationCommandOptionType.Integer, required: true, min_value: 1, max_value: 200 }] },
   { name: "serverinfo", description: "Muestra información del servidor" },
+  { name: "autorole", description: "Configura la asignación automática de roles", default_member_permissions: "268435456" },
+  { name: "afk", description: "Marca que estás ausente", options: [{ name: "motivo", description: "Motivo opcional", type: ApplicationCommandOptionType.String, required: false, max_length: 500 }] },
   { name: "cookiegame", description: "Sé el primero en pulsar la 🍪" },
   { name: "sorteo", description: "Crea un sorteo", options: [
     { name: "winners", description: "Cantidad de ganadores (1-10)", type: ApplicationCommandOptionType.Integer, required: true, min_value: 1, max_value: 10 },
-    { name: "time", description: "Duración", type: ApplicationCommandOptionType.String, required: true, choices: [{ name: "1 minuto", value: "1m" }, { name: "1 hora", value: "1h" }, { name: "1 día", value: "1d" }, { name: "1 semana", value: "1w" }] },
+    { name: "time", description: "Duración", type: ApplicationCommandOptionType.String, required: true, choices: [{ name: "1 minuto", value: "1m" }, { name: "1 hora", value: "1h" }, { name: "1 día", value: "1d" }] },
     { name: "premio", description: "Premio", type: ApplicationCommandOptionType.String, required: true, max_length: 200 },
     { name: "owner", description: "Quién entrega el premio", type: ApplicationCommandOptionType.User, required: false },
     { name: "rol_requerido", description: "Rol requerido para participar", type: ApplicationCommandOptionType.Role, required: false }
