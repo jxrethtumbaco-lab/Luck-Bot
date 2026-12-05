@@ -69,7 +69,7 @@ require.extensions[".js"] = function loadWithAfkReturnEmbed(module, filename) {
     const reason = interaction.options.getString("motivo")?.trim() || "Sin motivo";
     const member = await interaction.guild.members.fetch(interaction.user.id);
     await activateAfk(member, interaction.guildId, interaction.user.id, reason);
-    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle("Estado AFK").setDescription(\`${interaction.user} ahora está AFK.\`)] });
+    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle("Estado AFK").setDescription(\`\${interaction.user} ahora está AFK.\`)] });
   }`);
 
   const returnPattern = /if \(afkUsers\.has\(key\) && !isAfkCommand\) \{[\s\S]*?\n  \}/;
@@ -80,7 +80,7 @@ require.extensions[".js"] = function loadWithAfkReturnEmbed(module, filename) {
     if (message.member) await message.member.setNickname(afkState.originalNickname ?? null, "Regreso del estado AFK").catch((error) => console.warn("No se pudo restaurar el apodo tras AFK:", error.message));
     const elapsed = prettyDuration(Date.now() - afkState.since).replace(/^hace\\s+/, "");
     await message.reply({ embeds: [new EmbedBuilder().setColor(0x57f287).setTitle("¡Bienvenido de vuelta!")
-      .setDescription(\`${message.author} volvió después de estar AFK durante **\${elapsed}**.\`)] }).catch(() => {});
+      .setDescription(\`\${message.author} volvió después de estar AFK durante **\${elapsed}**.\`)] }).catch(() => {});
   }`);
 
   const prefixAfkPattern = /if \(normalized === "afk"\) \{[\s\S]*?\n  \}/;
@@ -88,11 +88,11 @@ require.extensions[".js"] = function loadWithAfkReturnEmbed(module, filename) {
   source = source.replace(prefixAfkPattern, `if (normalized === "afk") {
     const reason = args.join(" ").trim() || "Sin motivo";
     await activateAfk(message.member, message.guild.id, message.author.id, reason);
-    return message.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle("Estado AFK").setDescription(\`${message.author} ahora está AFK.\`)] });
+    return message.reply({ embeds: [new EmbedBuilder().setColor(0x5865f2).setTitle("Estado AFK").setDescription(\`\${message.author} ahora está AFK.\`)] });
   }`);
 
   source = source.replace("function makeInfoEmbed(guild) {", `async function activateAfk(member, guildId, userId, reason) {
-  const key = \`${"${guildId}:${userId}"}\`;
+  const key = \`\${guildId}:\${userId}\`;
   const previous = afkUsers.get(key);
   const originalNickname = previous ? previous.originalNickname : (member?.nickname ?? null);
   afkUsers.set(key, { since: Date.now(), reason, originalNickname });
@@ -101,15 +101,12 @@ require.extensions[".js"] = function loadWithAfkReturnEmbed(module, filename) {
   await member.setNickname(\`[afk] \${displayName}\`.slice(0, 32), "Miembro activó AFK").catch((error) => console.warn("No se pudo cambiar el apodo AFK:", error.message));
 }
 
-function makeInfoEmbed(guild) {
-  if (false) {`);
-  // Remove the guard used only as a stable insertion point while retaining the original function.
-  source = source.replace("function makeInfoEmbed(guild) {\n  if (false) {", "function makeInfoEmbed(guild) {");
+function makeInfoEmbed(guild) {`);
 
   module._compile(source, filename);
 };
 
-// Preserve compatibility with any old AFK embeds that still use a live duration ticker.
+// Preserve compatibility with old AFK embeds that still display a live duration ticker.
 const interactionPrototype = discord.ChatInputCommandInteraction?.prototype;
 if (interactionPrototype?.reply && !interactionPrototype.__luckAfkTickerWrapped) {
   const originalReply = interactionPrototype.reply;
