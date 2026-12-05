@@ -27,7 +27,7 @@ const commands = [
   { name: "cookiegame", description: "Sé el primero en pulsar la 🍪" },
   { name: "sorteo", description: "Crea un sorteo", options: [
     { name: "winners", description: "Cantidad de ganadores (1-10)", type: ApplicationCommandOptionType.Integer, required: true, min_value: 1, max_value: 10 },
-    { name: "time", description: "Duración", type: ApplicationCommandOptionType.String, required: true, choices: [{ name: "1 minuto", value: "1m" }, { name: "1 hora", value: "1h" }, { name: "1 día", value: "1d" }, { name: "1 semana", value: "1w" }] },
+    { name: "time", description: "Duración", type: ApplicationCommandOptionType.String, required: true, choices: [{ name: "1 minuto", value: "1m" }, { name: "1 hora", value: "1h" }, { name: "1 día", value: "1d" }] },
     { name: "premio", description: "Premio", type: ApplicationCommandOptionType.String, required: true, max_length: 200 },
     { name: "owner", description: "Quién entrega el premio", type: ApplicationCommandOptionType.User, required: false },
     { name: "rol_requerido", description: "Rol requerido para participar", type: ApplicationCommandOptionType.Role, required: false }
@@ -37,15 +37,15 @@ const commands = [
 
 (async () => {
   if (require.main !== module) return;
-  const { DISCORD_TOKEN, DISCORD_CLIENT_ID, DISCORD_GUILD_ID } = process.env;
-  if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID || !DISCORD_GUILD_ID) {
-    console.error("Configura DISCORD_TOKEN, DISCORD_CLIENT_ID y DISCORD_GUILD_ID.");
+  const { DISCORD_TOKEN, DISCORD_CLIENT_ID } = process.env;
+  if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID) {
+    console.error("Configura DISCORD_TOKEN y DISCORD_CLIENT_ID.");
     process.exit(1);
   }
   try {
     const rest = new REST({ version: "10" }).setToken(DISCORD_TOKEN);
-    await rest.put(Routes.applicationGuildCommands(DISCORD_CLIENT_ID, DISCORD_GUILD_ID), { body: commands });
-    console.log("Comandos registrados correctamente.");
+    await rest.put(Routes.applicationCommands(DISCORD_CLIENT_ID), { body: commands });
+    console.log("Comandos globales registrados correctamente. Discord puede tardar un tiempo en propagarlos.");
   } catch (error) {
     console.error("No se pudieron registrar los comandos:", error);
     process.exit(1);
