@@ -70,16 +70,17 @@ function panelRows(state) {
     ));
   const roleRow = new ActionRowBuilder().addComponents(new RoleSelectMenuBuilder().setCustomId("welcome:role")
     .setPlaceholder("Elige un rol opcional para mencionar").setMinValues(1).setMaxValues(1));
+  // Discord allows at most five action rows; keep all five buttons together in the fifth row.
   const settings = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("welcome:current").setLabel("Usar canal actual").setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId("welcome:edit").setLabel("Editar texto / URL / color").setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId("welcome:preview").setLabel("Vista previa").setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId("welcome:save").setLabel("Guardar configuración").setStyle(ButtonStyle.Success)
+    new ButtonBuilder().setCustomId("welcome:save").setLabel("Guardar configuración").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId("welcome:dm-toggle")
+      .setLabel(state.dmWelcome ? "Desactivar bienvenida por DM" : "Activar bienvenida por DM")
+      .setStyle(state.dmWelcome ? ButtonStyle.Danger : ButtonStyle.Success)
   );
-  const dm = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("welcome:dm-toggle")
-    .setLabel(state.dmWelcome ? "Desactivar bienvenida por DM" : "Activar bienvenida por DM")
-    .setStyle(state.dmWelcome ? ButtonStyle.Danger : ButtonStyle.Success));
-  return [channelRow, imageRow, colorRow, roleRow, settings, dm];
+  return [channelRow, imageRow, colorRow, roleRow, settings];
 }
 function renderWelcome(state, member) {
   const mention = `<@${member.id}>`;
@@ -172,7 +173,6 @@ async function handleWelcomeCommand(interaction) {
   }
 }
 
-// Welcome event needs the privileged Guild Members intent, enabled in the Developer Portal too.
 const originalLogin = discord.Client.prototype.login;
 discord.Client.prototype.login = function loginWithMemberIntent(...args) {
   this.options.intents.add(GatewayIntentBits.GuildMembers);
