@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "main": "src/index.js",
   "scripts": {
-    "start": "node -r ./src/moderation-dm-preload.js -r ./src/afk-duration-patch-preload.js -r ./src/welcome-serverinfo-patch-preload.js -r ./src/welcome-toggle-patch-preload.js -r ./src/welcome-removal-preload.js -r ./src/command-enhancements-preload.js -r ./src/ticket-counter-preload.js -r ./src/mute-preload.js -r ./src/ticket-preload.js -r ./src/userinfo-preload.js src/index.js",
-    "deploy": "node -r ./src/moderation-dm-preload.js -r ./src/afk-duration-patch-preload.js -r ./src/welcome-serverinfo-patch-preload.js -r ./src/welcome-toggle-patch-preload.js -r ./src/welcome-removal-preload.js -r ./src/command-enhancements-preload.js -r ./src/mute-preload.js -r ./src/userinfo-preload.js src/deploy-commands.js"
+    "start": "node -r ./src/moderation-dm-preload.js -r ./src/afk-duration-patch-preload.js -r ./src/welcome-serverinfo-patch-preload.js -r ./src/welcome-toggle-patch-preload.js -r ./src/welcome-removal-preload.js -r ./src/command-enhancements-preload.js -r ./src/ticket-counter-preload.js -r ./src/mute-preload.js -r ./src/ticket-preload.js -r ./src/userinfo-preload.js -r ./src/extra-commands-preload.js src/index.js",
+    "deploy": "node -r ./src/moderation-dm-preload.js -r ./src/afk-duration-patch-preload.js -r ./src/welcome-serverinfo-patch-preload.js -r ./src/welcome-toggle-patch-preload.js -r ./src/welcome-removal-preload.js -r ./src/command-enhancements-preload.js -r ./src/ticket-counter-preload.js -r ./src/mute-preload.js -r ./src/ticket-preload.js -r ./src/userinfo-preload.js -r ./src/extra-commands-preload.js src/deploy-commands.js"
   },
   "dependencies": {
     "discord.js": "^14.21.0",
